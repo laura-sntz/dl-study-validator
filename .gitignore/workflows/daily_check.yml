@@ -1,0 +1,50 @@
+name: Validar Estudo Deep Learning
+
+on:
+  schedule:
+    # Horários em UTC (Brasília = UTC-3): 21:17, 22:37, 23:17 e 23:47.
+    # Várias execuções porque o RescueTime Lite sincroniza a cada 30 min e o
+    # GitHub pode atrasar crons. O envio ao Beeminder é idempotente (1 ponto/dia).
+    - cron: '17 0 * * *'
+    - cron: '37 1 * * *'
+    - cron: '17 2 * * *'
+    - cron: '47 2 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Teste: não envia ponto ao Beeminder'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validar-estudo
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Baixar regras congeladas (tag v1.0)
+        uses: actions/checkout@v4
+        with:
+          ref: v1.0
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Executar validação
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          RESCUETIME_KEY: ${{ secrets.RESCUETIME_KEY }}
+          NOTES_REPO: ${{ secrets.NOTES_REPO }}
+          NOTES_PAT: ${{ secrets.NOTES_PAT }}
+          BEEMINDER_USER: ${{ secrets.BEEMINDER_USER }}
+          BEEMINDER_TOKEN: ${{ secrets.BEEMINDER_TOKEN }}
+          BEEMINDER_GOAL: ${{ secrets.BEEMINDER_GOAL }}
+        run: python check_study.py
