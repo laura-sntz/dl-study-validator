@@ -142,6 +142,7 @@ def commits_validos(hoje: date) -> int:
         det = http_json(f"{base}/{c['sha']}", headers=cab)
         if commit_vale(det.get("files", [])):
             validos += 1
+    print(f"[GitHub] Commits na branch padrão hoje: {len(lista)} | com conteúdo válido: {validos}")
     return validos
 
 
