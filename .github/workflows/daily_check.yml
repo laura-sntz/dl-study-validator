@@ -40,6 +40,7 @@ jobs:
 
       - name: Executar validação
         env:
+          PYTHONDONTWRITEBYTECODE: "1"
           DRY_RUN: ${{ inputs.dry_run }}
           RESCUETIME_KEY: ${{ secrets.RESCUETIME_KEY }}
           NOTES_REPO: ${{ secrets.NOTES_REPO }}
