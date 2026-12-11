@@ -25,7 +25,7 @@ TZ = ZoneInfo("America/Sao_Paulo")
 MINUTOS_MINIMOS = 25
 DOMINIOS = ("coursera.org", "colab.research.google.com")
 PASTAS_VALIDAS = ("notas/", "notebooks/")
-EXT_IMAGEM = (".jpg", ".jpeg", ".png", ".heic", ".webp")
+EXT_IMAGEM = (".jpg", ".jpeg", ".png", ".heic", ".webp", ".pdf")
 # extensão -> mínimo de linhas adicionadas no commit para contar como estudo
 MIN_LINHAS = {".md": 5, ".txt": 5, ".py": 5, ".ipynb": 15}
 # ----------------------------------------------------------------------------
