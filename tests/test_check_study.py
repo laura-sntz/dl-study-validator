@@ -40,6 +40,9 @@ class Commits(unittest.TestCase):
     def test_imagem_vale(self):
         self.assertTrue(cs.commit_vale([{"filename": "notas/p1.JPG", "status": "added", "additions": 0}]))
 
+    def test_pdf_vale(self):
+        self.assertTrue(cs.commit_vale([{"filename": "notas/aula1.pdf", "status": "added", "additions": 0}]))
+
     def test_texto_curto_nao_vale(self):
         self.assertFalse(cs.commit_vale([{"filename": "notas/a.md", "status": "added", "additions": 2}]))
 
