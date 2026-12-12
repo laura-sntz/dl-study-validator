@@ -1,37 +1,41 @@
 """Valida o estudo do dia e envia +1 ao Beeminder.
 
 Regras (congeladas pela tag v1.0 do repositório):
-  1. RescueTime: >= MINUTOS_MINIMOS ativos em Coursera/Colab no dia (fuso Brasília).
-  2. Repo de notas: >= 1 commit do dia com conteúdo real (foto, nota ou notebook).
+  1. Resumo assinado do dia: >= MINUTOS_MINIMOS em Coursera/Colab/Jupyter no dia (fuso Brasília).
+  2. Repo de notas: >= 1 commit do dia com conteúdo real (foto, PDF, nota ou notebook).
 
 Só stdlib. Logs são públicos (repo público): nunca imprimir nomes de arquivos,
 mensagens de commit ou nome do repo privado.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import json
 import os
 import sys
 import time
 from datetime import date, datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo("America/Sao_Paulo")
 
 # ---------------- REGRAS (mudar = nova tag + PR; ver README) ----------------
-MINUTOS_MINIMOS = 10
+MINUTOS_MINIMOS = 25
 DOMINIOS = ("coursera.org", "colab.research.google.com")
 PASTAS_VALIDAS = ("notas/", "notebooks/")
 EXT_IMAGEM = (".jpg", ".jpeg", ".png", ".heic", ".webp", ".pdf")
 # extensão -> mínimo de linhas adicionadas no commit para contar como estudo
 MIN_LINHAS = {".md": 5, ".txt": 5, ".py": 5, ".ipynb": 15}
+RESUMO_ARQUIVO = "resumo/estudo_diario.json"
 # ----------------------------------------------------------------------------
 
 VARS_OBRIGATORIAS = (
-    "RESCUETIME_KEY",
+    "SUMMARY_HMAC_SECRET",
     "NOTES_REPO",
     "NOTES_PAT",
     "BEEMINDER_USER",
@@ -63,7 +67,7 @@ def http_json(url, params=None, headers=None, data=None, tentativas=3):
             raise
 
 
-# ----------------------------- RescueTime -----------------------------------
+# ----------------------------- Resumo Assinado ------------------------------
 def casa_dominio(atividade: str) -> bool:
     nome = str(atividade).lower().strip().removeprefix("www.")
     return any(nome == d or nome.endswith("." + d) for d in DOMINIOS)
@@ -81,30 +85,68 @@ def somar_minutos(dados: dict) -> float:
     return segundos / 60
 
 
-def minutos_rescuetime(hoje: date) -> float:
-    dia = hoje.isoformat()
-    params = {
-        "perspective": "interval",
-        "resolution_time": "day",
-        "restrict_kind": "activity",
-        "restrict_begin": dia,
-        "restrict_end": dia,
-        "format": "json",
-    }
-    chave = os.environ["RESCUETIME_KEY"]
-    url = "https://www.rescuetime.com/anapi/data"
+def verificar_assinatura_resumo(resumo: dict, segredo: str) -> bool:
     try:
-        dados = http_json(url, params, {"Authorization": f"Bearer {chave}"})
+        dia_str = str(resumo["date"])
+        minutos_val = float(resumo["minutes"])
+        generated_at = str(resumo["generated_at"])
+        sig_recebida = str(resumo["sig"])
+    except (KeyError, TypeError, ValueError):
+        return False
+
+    mensagem = f"{dia_str}:{minutos_val:.2f}:{generated_at}".encode("utf-8")
+    sig_esperada = hmac.new(segredo.encode("utf-8"), mensagem, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig_esperada, sig_recebida)
+
+
+def minutos_resumo_assinado(hoje: date) -> float:
+    repo = os.environ["NOTES_REPO"]
+    segredo = os.environ["SUMMARY_HMAC_SECRET"]
+    cab = {
+        "Authorization": f"Bearer {os.environ['NOTES_PAT']}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    url = f"https://api.github.com/repos/{repo}/contents/{quote(RESUMO_ARQUIVO)}"
+    try:
+        resp = http_json(url, headers=cab)
     except HTTPError as e:
-        if e.code not in (401, 403):
-            raise
-        dados = http_json(url, {**params, "key": chave})
-    return somar_minutos(dados)
+        if e.code == 404:
+            print("[Resumo] Arquivo de resumo ainda não encontrado.")
+            return 0.0
+        raise
+
+    if not isinstance(resp, dict) or "content" not in resp:
+        print("[Resumo] Resposta inválida ao ler resumo.")
+        return 0.0
+
+    try:
+        raw = base64.b64decode(resp["content"]).decode("utf-8")
+        resumo = json.loads(raw)
+    except Exception:
+        print("[Resumo] Falha ao decodificar JSON do resumo.")
+        return 0.0
+
+    if not isinstance(resumo, dict):
+        return 0.0
+
+    if str(resumo.get("date")) != hoje.isoformat():
+        print("[Resumo] Data do resumo não corresponde ao dia de hoje.")
+        return 0.0
+
+    if not verificar_assinatura_resumo(resumo, segredo):
+        print("[Resumo] Assinatura HMAC inválida ou resumo alterado manualmente.")
+        return 0.0
+
+    try:
+        return max(0.0, float(resumo["minutes"]))
+    except (KeyError, TypeError, ValueError):
+        return 0.0
 
 
 # ------------------------------- GitHub -------------------------------------
 def commit_vale(arquivos: list[dict]) -> bool:
-    """Commit conta se tem foto nova ou texto/notebook com linhas suficientes."""
+    """Commit conta se tem foto/PDF novo ou texto/notebook com linhas suficientes."""
     for f in arquivos:
         nome = f.get("filename", "").lower()
         if not nome.startswith(PASTAS_VALIDAS) or f.get("status") == "removed":
@@ -180,11 +222,11 @@ def main() -> int:
     hoje = datetime.now(TZ).date()
     dry = os.environ.get("DRY_RUN", "").lower() in ("1", "true", "yes")
 
-    minutos = minutos_rescuetime(hoje)
+    minutos = minutos_resumo_assinado(hoje)
     n_commits = commits_validos(hoje)
     ok_tempo = minutos >= MINUTOS_MINIMOS
     ok_commit = n_commits >= 1
-    print(f"[{hoje}] RescueTime: {minutos:.1f} min (mínimo {MINUTOS_MINIMOS}) -> {'OK' if ok_tempo else 'FALTA'}")
+    print(f"[{hoje}] Tempo validado: {minutos:.1f} min (mínimo {MINUTOS_MINIMOS}) -> {'OK' if ok_tempo else 'FALTA'}")
     print(f"[{hoje}] Commits com conteúdo: {n_commits} -> {'OK' if ok_commit else 'FALTA'}")
 
     if not (ok_tempo and ok_commit):
