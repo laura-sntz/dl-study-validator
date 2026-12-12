@@ -1,3 +1,7 @@
+import base64
+import hashlib
+import hmac
+import json
 import os
 import sys
 import unittest
@@ -34,6 +38,44 @@ class Somar(unittest.TestCase):
 
     def test_vazio(self):
         self.assertEqual(cs.somar_minutos({"rows": []}), 0)
+
+
+class ResumoAssinado(unittest.TestCase):
+    SEGREDO = "segredo-teste-123"
+
+    def _payload_github(self, dia_str: str, minutos: float, generated_at: str, alterar_sig: bool = False):
+        sig = hmac.new(
+            self.SEGREDO.encode("utf-8"),
+            f"{dia_str}:{minutos:.2f}:{generated_at}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        if alterar_sig:
+            sig = "0" * len(sig)
+        corpo = json.dumps({
+            "date": dia_str,
+            "minutes": minutos,
+            "generated_at": generated_at,
+            "sig": sig,
+        }).encode("utf-8")
+        return {"content": base64.b64encode(corpo).decode("ascii")}
+
+    def test_resumo_valido_hoje(self):
+        resp = self._payload_github("2026-12-11", 32.5, "2026-12-11T22:00:00Z")
+        with mock.patch.dict(os.environ, {"NOTES_REPO": "u/r", "NOTES_PAT": "p", "SUMMARY_HMAC_SECRET": self.SEGREDO}), \
+             mock.patch.object(cs, "http_json", return_value=resp):
+            self.assertEqual(cs.minutos_resumo_assinado(date(2026, 12, 11)), 32.5)
+
+    def test_resumo_adulterado_retorna_zero(self):
+        resp = self._payload_github("2026-12-11", 32.5, "2026-12-11T22:00:00Z", alterar_sig=True)
+        with mock.patch.dict(os.environ, {"NOTES_REPO": "u/r", "NOTES_PAT": "p", "SUMMARY_HMAC_SECRET": self.SEGREDO}), \
+             mock.patch.object(cs, "http_json", return_value=resp):
+            self.assertEqual(cs.minutos_resumo_assinado(date(2026, 12, 11)), 0.0)
+
+    def test_resumo_outro_dia_retorna_zero(self):
+        resp = self._payload_github("2026-12-10", 32.5, "2026-12-10T22:00:00Z")
+        with mock.patch.dict(os.environ, {"NOTES_REPO": "u/r", "NOTES_PAT": "p", "SUMMARY_HMAC_SECRET": self.SEGREDO}), \
+             mock.patch.object(cs, "http_json", return_value=resp):
+            self.assertEqual(cs.minutos_resumo_assinado(date(2026, 12, 11)), 0.0)
 
 
 class Commits(unittest.TestCase):
@@ -98,7 +140,7 @@ class Main(unittest.TestCase):
     def run_main(self, minutos, commits, dry=""):
         env = {**self.ENV, "DRY_RUN": dry}
         with mock.patch.dict(os.environ, env), \
-             mock.patch.object(cs, "minutos_rescuetime", return_value=minutos), \
+             mock.patch.object(cs, "minutos_resumo_assinado", return_value=minutos), \
              mock.patch.object(cs, "commits_validos", return_value=commits), \
              mock.patch.object(cs, "enviar_beeminder") as env_b:
             rc = cs.main()
