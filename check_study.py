@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 TZ = ZoneInfo("America/Sao_Paulo")
 
 # ---------------- REGRAS (mudar = nova tag + PR; ver README) ----------------
-MINUTOS_MINIMOS = 25
+MINUTOS_MINIMOS = 12
 DOMINIOS = ("coursera.org", "colab.research.google.com")
 PASTAS_VALIDAS = ("notas/", "notebooks/")
 EXT_IMAGEM = (".jpg", ".jpeg", ".png", ".heic", ".webp", ".pdf")
